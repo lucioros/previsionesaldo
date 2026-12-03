@@ -387,6 +387,8 @@
             .er-row .er-n { grid-column: 1 / -1; }
         }
 
+        .inst-flag { display: inline-flex; align-items: center; gap: 5px; font-size: 0.8rem; font-weight: 600; color: #92400e; white-space: nowrap; cursor: pointer; }
+        .inst-flag input { width: 18px; height: 18px; padding: 0; accent-color: #d97706; cursor: pointer; }
         .ac-wrap { position: relative; }
         .ac-list {
             position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 50;
@@ -1571,6 +1573,10 @@
             <div id="methodList" class="category-manager" style="margin-bottom: 15px; max-height: 300px; overflow-y: auto;"></div>
             <div class="add-category-row" style="display: flex; gap: 8px; flex-wrap: wrap;">
                 <input type="text" id="newMethodName" placeholder="Nuovo tipo di pagamento..." style="flex: 2; min-width: 160px;">
+                <label class="inst-flag" title="Questa azienda permette pagamenti a rate">
+                    <input type="checkbox" id="newMethodInstallments">
+                    <span>a rate</span>
+                </label>
                 <button class="btn btn-success btn-small" id="addMethodBtn" style="margin: 0; padding: 8px 16px; width: auto;">➕ Aggiungi</button>
             </div>
             <div style="margin-top: 15px; padding-top: 15px; border-top: 1px solid #eee;">
@@ -1737,12 +1743,16 @@
         }
 
         const DEFAULT_PAYMENT_METHODS = [
-            { id: 'banca', name: 'Banca' },
-            { id: 'paypal', name: 'PayPal' },
-            { id: 'scalapay', name: 'Scalapay' },
-            { id: 'klarna', name: 'Klarna' },
-            { id: 'cofidis', name: 'Cofidis' }
+            { id: 'banca', name: 'Banca', installments: false },
+            { id: 'paypal', name: 'PayPal', installments: false },
+            { id: 'scalapay', name: 'Scalapay', installments: true },
+            { id: 'klarna', name: 'Klarna', installments: true },
+            { id: 'cofidis', name: 'Cofidis', installments: true }
         ];
+        const DEFAULT_INSTALLMENT_IDS = ['scalapay', 'klarna', 'cofidis'];
+        // Filtro dell'elenco "Pagato tramite" nella finestra di modifica
+        let editMethodInstOnly = false;
+        let editMethodKeep = '';
         let paymentMethods = DEFAULT_PAYMENT_METHODS.map(m => ({ ...m }));
         // Mappa id -> nome, ricostruita a ogni modifica dell'elenco
         const PAYMENT_METHODS = {};
@@ -1756,7 +1766,13 @@
         }
         function setPaymentMethods(list) {
             if (!isValidMethodList(list)) return false;
-            paymentMethods = list.map(m => ({ id: m.id, name: m.name.trim() }));
+            // Elenchi salvati prima dell'opzione "a rate": Scalapay, Klarna e Cofidis la ricevono già attiva
+            const legacy = !list.some(m => Object.prototype.hasOwnProperty.call(m, 'installments'));
+            paymentMethods = list.map(m => ({
+                id: m.id,
+                name: m.name.trim(),
+                installments: legacy ? DEFAULT_INSTALLMENT_IDS.includes(m.id) : !!m.installments
+            }));
             rebuildMethodMap();
             return true;
         }
@@ -2275,21 +2291,47 @@
             saveToCloud();
         }
 
-        function fillMethodSelect(select, firstOptions, extraOptions) {
+        function fillMethodSelect(select, firstOptions, extraOptions, filterFn) {
             const current = select.value;
             select.innerHTML = '';
             firstOptions.forEach(o => select.add(new Option(o.text, o.value)));
-            sortedMethods().forEach(m => select.add(new Option(m.name, m.id)));
+            sortedMethods().filter(filterFn || (() => true)).forEach(m => select.add(new Option(m.name, m.id)));
             (extraOptions || []).forEach(o => select.add(new Option(o.text, o.value)));
             const values = Array.from(select.options).map(o => o.value);
             select.value = values.includes(current) ? current : values[0];
         }
 
         function renderMethodSelects() {
-            fillMethodSelect(paymentMethodSelect, [{ value: '', text: 'Non specificato' }]);
-            fillMethodSelect(editMethod, [{ value: '', text: 'Non specificato' }]);
+            fillMethodSelect(paymentMethodSelect, [{ value: '', text: 'Non specificato' }], null, insertMethodFilter());
+            fillMethodSelect(editMethod, [{ value: '', text: 'Non specificato' }], null,
+                editMethodInstOnly ? (m => m.installments || m.id === editMethodKeep) : null);
             fillMethodSelect(filterMethodSelect, [{ value: 'all', text: 'Tutti i pagamenti' }], [{ value: 'none', text: 'Non specificato' }]);
             if (filterMethodSelect.value !== filterMethod) filterMethod = filterMethodSelect.value;
+        }
+
+        function installmentMethodsExist() {
+            return paymentMethods.some(m => m.installments);
+        }
+
+        // Per una spesa a rate l'elenco mostra solo le aziende che fanno pagamenti a rate
+        function insertMethodFilter() {
+            if (transactionType.value === 'installment' && installmentMethodsExist()) return m => m.installments;
+            return null;
+        }
+
+        function bancaMethodId() {
+            const m = paymentMethods.find(x => x.id === 'banca') ||
+                paymentMethods.find(x => normText(x.name) === 'banca');
+            return m ? m.id : '';
+        }
+
+        // Al cambio di tipo: Spesa (intero) e ricorrenti -> Banca; a rate -> solo aziende rateali
+        function applyTypeMethodDefault() {
+            fillMethodSelect(paymentMethodSelect, [{ value: '', text: 'Non specificato' }], null, insertMethodFilter());
+            const type = transactionType.value;
+            if (type === 'expense' || type === 'recurring-expense' || type === 'recurring-income') {
+                paymentMethodSelect.value = bancaMethodId();
+            }
         }
 
         function renderMethodManager() {
@@ -2305,6 +2347,10 @@
                 div.innerHTML = `
                     <span>💳</span>
                     <span class="cat-name">${escapeHtml(m.name)} <span class="text-muted" style="font-size:0.75rem;">· ${used} ${used === 1 ? 'movimento' : 'movimenti'}</span></span>
+                    <label class="inst-flag" title="Questa azienda permette pagamenti a rate">
+                        <input type="checkbox" data-action="installments" data-id="${escapeHtml(m.id)}" ${m.installments ? 'checked' : ''}>
+                        <span>a rate</span>
+                    </label>
                     <div class="cat-actions">
                         <button class="btn btn-secondary btn-small" data-action="rename" data-id="${escapeHtml(m.id)}" style="padding: 4px 8px; font-size: 0.7rem; margin: 0;" title="Rinomina">✏️</button>
                         <button class="btn btn-danger btn-small" data-action="delete" data-id="${escapeHtml(m.id)}" style="padding: 4px 8px; font-size: 0.7rem; margin: 0;" title="Elimina">✕</button>
@@ -2327,12 +2373,20 @@
             renderRatesProspect();
         }
 
-        function addPaymentMethod(name) {
+        function setMethodInstallments(id, value) {
+            const m = paymentMethods.find(x => x.id === id);
+            if (!m) return;
+            m.installments = !!value;
+            refreshAfterMethodChange();
+            persistPaymentMethods();
+        }
+
+        function addPaymentMethod(name, installments) {
             name = (name || '').trim();
             if (!name) { showToast('Inserisci un nome per il tipo di pagamento', false, true); return null; }
             if (methodNameTaken(name)) { showToast('Tipo di pagamento già esistente!', false, true); return null; }
             const id = 'pm_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-            paymentMethods.push({ id: id, name: name });
+            paymentMethods.push({ id: id, name: name, installments: !!installments });
             refreshAfterMethodChange();
             persistPaymentMethods();
             showToast('✅ Tipo di pagamento aggiunto');
@@ -2611,6 +2665,7 @@
                     savePaymentMethodsLocal();
 
                     renderCategorySelect();
+                    if (!paymentMethodSelect.value) applyTypeMethodDefault();
                     
                     initialBalanceInput.value = data.current_balance || 0;
                     if (data.target_date) targetDateInput.value = data.target_date;
@@ -2756,6 +2811,9 @@
             editAmount.value = (Number(t.amount) || 0).toFixed(2);
             editDate.value = t.date || '';
             editCategory.value = t.category || '';
+            editMethodInstOnly = inst && installmentMethodsExist();
+            editMethodKeep = t.method || '';
+            renderMethodSelects();
             editMethod.value = PAYMENT_METHODS[t.method] ? t.method : '';
 
             const old = document.getElementById('editInstallmentNote');
@@ -3692,7 +3750,7 @@
             amountInput.value = '';
             transactionDate.value = getToday();
             categorySelect.value = '';
-            paymentMethodSelect.value = '';
+            applyTypeMethodDefault();
             recurringMonths.value = '12';
             recurringLastDay.checked = false;
             recurringPreview.style.display = 'none';
@@ -3770,6 +3828,14 @@
             const items = descSuggestions._items || [];
             if (!items[i]) return;
             descInput.value = items[i].text;
+            // Categoria dell'ultima registrazione con questa descrizione
+            const key = items[i].key;
+            const last = transactions
+                .filter(t => normText(String(t.desc || '').trim()) === key)
+                .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))[0];
+            if (last && last.category && categories.some(c => c.id === last.category)) {
+                categorySelect.value = last.category;
+            }
             hideDescSuggestions();
             amountInput.focus();
         }
@@ -4573,6 +4639,7 @@
             }
 
             renderCategorySelect();
+            applyTypeMethodDefault();
             toggleSections();
             renderMovements();
             renderTotals();
@@ -4591,6 +4658,7 @@
         // ============================================================
         transactionType.addEventListener('change', function() {
             toggleSections();
+            applyTypeMethodDefault();
             if (this.value === 'recurring-expense' || this.value === 'recurring-income') {
                 generateRecurringDates();
             }
@@ -4770,6 +4838,12 @@
         methodManagerModal.addEventListener('click', function(e) {
             if (e.target === this) closeMethodManager();
         });
+        methodList.addEventListener('change', function(e) {
+            const cb = e.target.closest('input[data-action="installments"]');
+            if (!cb) return;
+            setMethodInstallments(cb.dataset.id, cb.checked);
+            showToast(cb.checked ? '✅ Abilitato per i pagamenti a rate' : 'Non più proposto per i pagamenti a rate');
+        });
         methodList.addEventListener('click', function(e) {
             const btn = e.target.closest('button[data-action]');
             if (!btn) return;
@@ -4777,7 +4851,9 @@
             if (btn.dataset.action === 'delete') deletePaymentMethod(btn.dataset.id);
         });
         addMethodBtn.addEventListener('click', function() {
-            const id = addPaymentMethod(newMethodName.value);
+            const instCb = document.getElementById('newMethodInstallments');
+            const id = addPaymentMethod(newMethodName.value, instCb.checked);
+            if (id) instCb.checked = false;
             if (id) {
                 newMethodName.value = '';
                 methodTargetSelect.value = id;   // già selezionato nel movimento che stai inserendo o modificando
