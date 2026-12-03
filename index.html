@@ -387,6 +387,18 @@
             .er-row .er-n { grid-column: 1 / -1; }
         }
 
+        .ac-wrap { position: relative; }
+        .ac-list {
+            position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 50;
+            list-style: none; margin: 0; padding: 4px; background: #fff;
+            border: 1.5px solid #dce3ef; border-radius: 14px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.12); max-height: 260px; overflow-y: auto;
+        }
+        .ac-list li { padding: 9px 12px; border-radius: 10px; cursor: pointer; font-size: 0.95rem; display: flex; justify-content: space-between; gap: 10px; }
+        .ac-list li small { color: #6b7f9e; white-space: nowrap; }
+        .ac-list li.active, .ac-list li:hover { background: #e8f0fe; }
+        .ac-list li mark { background: #fef08a; padding: 0 1px; border-radius: 3px; }
+
         .rate-summary {
             display: flex;
             justify-content: space-between;
@@ -1374,7 +1386,10 @@
                 </div>
                 <div class="form-group">
                     <label>Descrizione</label>
-                    <input type="text" id="desc" placeholder="es. Affitto, Stipendio..." value="">
+                    <div class="ac-wrap">
+                        <input type="text" id="desc" placeholder="es. Affitto, Stipendio..." value="" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="descSuggestions">
+                        <ul id="descSuggestions" class="ac-list" role="listbox" hidden></ul>
+                    </div>
                 </div>
                 <div class="form-group">
                     <label>Importo (€)</label>
@@ -1458,6 +1473,7 @@
             </div>
 
             <div class="row-buttons mt-2">
+                <button class="btn btn-secondary btn-small" id="resetInsertBtn" type="button" title="Svuota tutti i campi del movimento">🔄 Reset</button>
                 <button class="btn" id="addTransactionBtn">➕ Aggiungi movimento</button>
                 <button class="btn btn-secondary btn-small" id="clearRatesBtn" style="display: none;">🗑️ Cancella rate</button>
             </div>
@@ -3668,6 +3684,97 @@
         }
 
         // ============================================================
+        // RESET FORM INSERIMENTO
+        // ============================================================
+        function resetInsertForm() {
+            transactionType.value = 'expense';
+            descInput.value = '';
+            amountInput.value = '';
+            transactionDate.value = getToday();
+            categorySelect.value = '';
+            paymentMethodSelect.value = '';
+            recurringMonths.value = '12';
+            recurringLastDay.checked = false;
+            recurringPreview.style.display = 'none';
+            tempRates = [];
+            resetRateInputs();
+            renderTempRates();
+            toggleSections();
+            hideDescSuggestions();
+            descInput.focus();
+            showToast('🔄 Campi svuotati');
+        }
+
+        // ============================================================
+        // SUGGERIMENTI DESCRIZIONE
+        // ============================================================
+        const descSuggestions = document.getElementById('descSuggestions');
+        let descSuggestActive = -1;
+
+        function normText(str) {
+            return String(str || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+        }
+
+        // Descrizioni già usate, senza doppioni, con quante volte compaiono
+        function knownDescriptions() {
+            const map = new Map();
+            for (const t of transactions) {
+                const d = String(t.desc || '').trim();
+                if (!d) continue;
+                const k = normText(d);
+                const e = map.get(k);
+                if (e) e.count++;
+                else map.set(k, { text: d, key: k, count: 1 });
+            }
+            return Array.from(map.values());
+        }
+
+        function hideDescSuggestions() {
+            descSuggestions.hidden = true;
+            descSuggestions.innerHTML = '';
+            descSuggestActive = -1;
+            descInput.setAttribute('aria-expanded', 'false');
+        }
+
+        function renderDescSuggestions() {
+            const q = normText(descInput.value.trim());
+            if (!q) { hideDescSuggestions(); return; }
+            const list = knownDescriptions()
+                .filter(e => e.key.includes(q) && e.key !== q)
+                .sort((a, b) => {
+                    const sa = a.key.startsWith(q) ? 0 : 1;
+                    const sb = b.key.startsWith(q) ? 0 : 1;
+                    return (sa - sb) || a.text.localeCompare(b.text, 'it', { sensitivity: 'base' });
+                });
+            if (list.length === 0) { hideDescSuggestions(); return; }
+            descSuggestActive = -1;
+            descSuggestions.innerHTML = list.map((e, i) => {
+                const at = e.key.indexOf(q);
+                const label = escapeHtml(e.text.slice(0, at)) + '<mark>' + escapeHtml(e.text.slice(at, at + q.length)) + '</mark>' + escapeHtml(e.text.slice(at + q.length));
+                return `<li role="option" data-i="${i}"><span>${label}</span><small>${e.count}×</small></li>`;
+            }).join('');
+            descSuggestions._items = list;
+            descSuggestions.hidden = false;
+            descInput.setAttribute('aria-expanded', 'true');
+        }
+
+        function setDescActive(i) {
+            const lis = descSuggestions.querySelectorAll('li');
+            if (lis.length === 0) return;
+            descSuggestActive = (i + lis.length) % lis.length;
+            lis.forEach((li, j) => li.classList.toggle('active', j === descSuggestActive));
+            lis[descSuggestActive].scrollIntoView({ block: 'nearest' });
+        }
+
+        function pickDescSuggestion(i) {
+            const items = descSuggestions._items || [];
+            if (!items[i]) return;
+            descInput.value = items[i].text;
+            hideDescSuggestions();
+            amountInput.focus();
+        }
+
+        // ============================================================
         // CLEAR ALL
         // ============================================================
         async function clearAll() {
@@ -4511,6 +4618,30 @@
             renderTempRates();
         });
         addTransactionBtn.addEventListener('click', addTransaction);
+        document.getElementById('resetInsertBtn').addEventListener('click', resetInsertForm);
+
+        descInput.addEventListener('input', renderDescSuggestions);
+        descInput.addEventListener('focus', renderDescSuggestions);
+        descInput.addEventListener('blur', function() { setTimeout(hideDescSuggestions, 150); });
+        descInput.addEventListener('keydown', function(e) {
+            if (descSuggestions.hidden) return;
+            if (e.key === 'ArrowDown') { e.preventDefault(); setDescActive(descSuggestActive + 1); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); setDescActive(descSuggestActive - 1); }
+            else if (e.key === 'Escape') { e.preventDefault(); hideDescSuggestions(); }
+            else if (e.key === 'Enter' && descSuggestActive >= 0) {
+                // Invio su un suggerimento lo sceglie, senza aggiungere il movimento
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                pickDescSuggestion(descSuggestActive);
+            }
+        });
+        // pointerdown: sceglie prima che il campo perda il focus (funziona anche al tocco)
+        descSuggestions.addEventListener('pointerdown', function(e) {
+            const li = e.target.closest('li[data-i]');
+            if (!li) return;
+            e.preventDefault();
+            pickDescSuggestion(parseInt(li.dataset.i, 10));
+        });
         clearAllBtn.addEventListener('click', clearAll);
         exportDataBtn.addEventListener('click', exportData);
         importDataBtn.addEventListener('click', function() {
