@@ -1563,6 +1563,7 @@
                     <input type="date" id="filterTo">
                 </span>
                 <button class="btn btn-secondary btn-small" id="resetFiltersBtn" style="margin: 0; padding: 6px 14px; width: auto;">🔄 Reset</button>
+                <button class="btn btn-small" id="clearChecksBtn" type="button" style="margin: 0; padding: 6px 14px; width: auto; background: #fef08a; color: #713f12; display: none;" title="Togli tutte le spunte di verifica">☐ Togli spunte</button>
             </div>
 
             <input type="file" id="fileInput" accept=".json" style="display:none;">
@@ -3179,6 +3180,37 @@
             return out + escapeHtml(text.slice(last));
         }
 
+        function countVerified() {
+            let n = 0;
+            for (const t of transactions) {
+                if (isInstallment(t)) n += t.rates.filter(r => r.verified).length;
+                else if (t.verified) n++;
+            }
+            return n;
+        }
+
+        function updateClearChecksBtn() {
+            const btn = document.getElementById('clearChecksBtn');
+            if (!btn) return;
+            const n = countVerified();
+            btn.style.display = n > 0 ? 'inline-block' : 'none';
+            btn.textContent = `☐ Togli spunte (${n})`;
+        }
+
+        async function clearAllVerified() {
+            const n = countVerified();
+            if (n === 0) return;
+            if (!confirm(`Togliere tutte le ${n === 1 ? '1 spunta' : n + ' spunte'} di verifica?`)) return;
+            for (const t of transactions) {
+                delete t.verified;
+                if (Array.isArray(t.rates)) t.rates.forEach(r => { delete r.verified; });
+            }
+            renderMovements();
+            saveToLocalStorage();
+            await saveToCloud();
+            showToast('☐ Spunte tolte');
+        }
+
         async function toggleVerified(key, checked) {
             const [id, idx] = key.split('|');
             const t = transactions.find(x => x.id === id);
@@ -3204,6 +3236,7 @@
         }
 
         function renderMovements() {
+            updateClearChecksBtn();
             renderFilterMonthOptions();
 
             const search = hasSearchFilter();
@@ -4750,6 +4783,7 @@
         });
         addTransactionBtn.addEventListener('click', addTransaction);
         document.getElementById('resetInsertBtn').addEventListener('click', resetInsertForm);
+        document.getElementById('clearChecksBtn').addEventListener('click', clearAllVerified);
 
         // Quando si arriva sul campo "Pagato tramite" con una spesa a rate, l'elenco si apre da solo
         // (con tocco o clic il browser lo apre già: qui serve per l'arrivo da tastiera o col tasto "avanti")
