@@ -1329,8 +1329,25 @@
             </div>
             <div class="header-actions">
                 <span id="syncStatus" class="sync-status offline">⚪ Connessione...</span>
+                <button class="btn btn-small" id="installAppBtn" type="button" style="display:none; margin-top:0; width:auto; background:#10b981;" title="Installa l'app sul dispositivo">📲 Installa app</button>
                 <button class="btn btn-secondary btn-small" id="logoutBtn" style="display:none;">🚪 Logout</button>
             </div>
+        </div>
+    </div>
+
+    <!-- Istruzioni installazione su iPhone/iPad -->
+    <div id="iosInstallModal" class="edit-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>📲 Installa l'app</h3>
+                <button class="btn btn-danger btn-small" id="closeIosInstall" style="margin: 0; padding: 6px 14px; width: auto;">✕</button>
+            </div>
+            <p style="line-height:1.6;">Su iPhone e iPad l'app si installa da Safari:</p>
+            <ol style="line-height:1.8; padding-left:20px; margin-top:8px;">
+                <li>tocca il pulsante <strong>Condividi</strong> (il quadrato con la freccia verso l'alto);</li>
+                <li>scegli <strong>Aggiungi alla schermata Home</strong>;</li>
+                <li>conferma con <strong>Aggiungi</strong>.</li>
+            </ol>
         </div>
     </div>
 
@@ -5156,6 +5173,53 @@
                 saveToCloud();
             }
         }, 30000);
+
+
+        // ============================================================
+        // INSTALLAZIONE COME APP (PWA)
+        // ============================================================
+        (function() {
+            const btn = document.getElementById('installAppBtn');
+            const iosModal = document.getElementById('iosInstallModal');
+            const standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+            const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+                (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+            let deferredPrompt = null;
+
+            if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+                navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service worker non registrato:', err));
+            }
+
+            if (standalone) return;          // già aperta come app installata
+
+            // Android / Chrome / Edge: il browser segnala che l'app si può installare
+            window.addEventListener('beforeinstallprompt', function(e) {
+                e.preventDefault();
+                deferredPrompt = e;
+                btn.style.display = 'inline-block';
+            });
+            window.addEventListener('appinstalled', function() {
+                deferredPrompt = null;
+                btn.style.display = 'none';
+                showToast('✅ App installata');
+            });
+
+            // iPhone/iPad: nessuna richiesta automatica, si mostrano le istruzioni
+            if (isIOS) btn.style.display = 'inline-block';
+
+            btn.addEventListener('click', async function() {
+                if (deferredPrompt) {
+                    deferredPrompt.prompt();
+                    const choice = await deferredPrompt.userChoice;
+                    deferredPrompt = null;
+                    if (choice.outcome === 'accepted') btn.style.display = 'none';
+                } else if (isIOS) {
+                    iosModal.style.display = 'flex';
+                }
+            });
+            document.getElementById('closeIosInstall').addEventListener('click', () => { iosModal.style.display = 'none'; });
+            iosModal.addEventListener('click', e => { if (e.target === iosModal) iosModal.style.display = 'none'; });
+        })();
 
         init();
 
