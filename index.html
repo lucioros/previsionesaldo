@@ -1368,7 +1368,20 @@
             </div>
             <button class="btn" id="loginBtn">🔑 Accedi</button>
             <button class="btn btn-secondary" id="registerBtn" style="margin-top:8px;">📝 Registrati</button>
+            <button type="button" id="forgotPwdBtn" style="background:none; border:none; color:#2563eb; text-decoration:underline; cursor:pointer; margin-top:10px; padding:4px; font-size:0.9rem;">🔑 Password dimenticata?</button>
             <div id="loginStatus" class="status">Inserisci le tue credenziali per iniziare</div>
+            <div id="newPwdPanel" style="display:none; margin-top:16px; padding-top:16px; border-top:1px solid #e4ecf7;">
+                <p style="font-weight:600; margin-bottom:10px;">Scegli la nuova password</p>
+                <div class="form-group">
+                    <label>Nuova password</label>
+                    <input type="password" id="newPwd1" autocomplete="new-password" placeholder="almeno 8 caratteri">
+                </div>
+                <div class="form-group">
+                    <label>Ripeti la nuova password</label>
+                    <input type="password" id="newPwd2" autocomplete="new-password">
+                </div>
+                <button class="btn btn-success" id="saveNewPwdBtn" type="button">💾 Salva nuova password</button>
+            </div>
         </div>
     </div>
 
@@ -1753,6 +1766,8 @@
         const SUPABASE_URL = 'https://yewyoqmnfiiksansupcg.supabase.co';
         const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inlld3lvcW1uZmlpa3NhbnN1cGNnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODgwNDQ2NTUsImV4cCI6MjEwMzYyMDY1NX0.NVQfsk6MaaKXq7K6rxp7_H0JzKnwfbZdA1fRcPQX_yQ';
 
+        const RECOVERY_FROM_LINK = /type=recovery/.test(location.hash + location.search);
+        let recoveryMode = RECOVERY_FROM_LINK;
         const supabase = (window.supabase && window.supabase.createClient)
             ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
             : null;
@@ -2632,6 +2647,10 @@
             }
             try {
                 const { data: { session } } = await supabase.auth.getSession();
+                if (recoveryMode) {
+                    showNewPasswordPanel();
+                    return;
+                }
                 if (session) {
                     currentUser = session.user;
                     loginOverlay.style.display = 'none';
@@ -5220,6 +5239,74 @@
             document.getElementById('closeIosInstall').addEventListener('click', () => { iosModal.style.display = 'none'; });
             iosModal.addEventListener('click', e => { if (e.target === iosModal) iosModal.style.display = 'none'; });
         })();
+
+
+        // ============================================================
+        // RECUPERO PASSWORD
+        // ============================================================
+        function showNewPasswordPanel() {
+            loginOverlay.style.display = 'flex';
+            document.getElementById('newPwdPanel').style.display = 'block';
+            loginStatus.textContent = '🔑 Link di recupero valido: scegli una nuova password qui sotto.';
+            loginStatus.className = 'status connected';
+            document.getElementById('newPwd1').focus();
+        }
+
+        if (supabase) {
+            supabase.auth.onAuthStateChange(function(event) {
+                if (event === 'PASSWORD_RECOVERY') {
+                    recoveryMode = true;
+                    showNewPasswordPanel();
+                }
+            });
+        }
+
+        document.getElementById('forgotPwdBtn').addEventListener('click', async function() {
+            if (!supabase) return;
+            const email = loginEmail.value.trim();
+            if (!email) {
+                loginStatus.textContent = '❌ Scrivi prima la tua email nel campo Email, poi premi di nuovo "Password dimenticata?"';
+                loginStatus.className = 'status error';
+                loginEmail.focus();
+                return;
+            }
+            loginStatus.textContent = '⏳ Invio dell\'email in corso...';
+            loginStatus.className = 'status';
+            const { error } = await supabase.auth.resetPasswordForEmail(email, {
+                redirectTo: location.origin + location.pathname
+            });
+            if (error) {
+                loginStatus.textContent = '❌ ' + error.message;
+                loginStatus.className = 'status error';
+            } else {
+                loginStatus.textContent = '📧 Se l\'email è registrata, riceverai un link per scegliere una nuova password. Aprilo da questo stesso dispositivo (controlla anche lo spam).';
+                loginStatus.className = 'status connected';
+            }
+        });
+
+        document.getElementById('saveNewPwdBtn').addEventListener('click', async function() {
+            const p1 = document.getElementById('newPwd1').value;
+            const p2 = document.getElementById('newPwd2').value;
+            if (p1.length < 8) { loginStatus.textContent = '❌ La password deve avere almeno 8 caratteri'; loginStatus.className = 'status error'; return; }
+            if (p1 !== p2) { loginStatus.textContent = '❌ Le due password non coincidono'; loginStatus.className = 'status error'; return; }
+            const { data, error } = await supabase.auth.updateUser({ password: p1 });
+            if (error) {
+                loginStatus.textContent = '❌ ' + error.message + ' — richiedi un nuovo link con "Password dimenticata?"';
+                loginStatus.className = 'status error';
+                return;
+            }
+            recoveryMode = false;
+            document.getElementById('newPwdPanel').style.display = 'none';
+            document.getElementById('newPwd1').value = '';
+            document.getElementById('newPwd2').value = '';
+            history.replaceState(null, '', location.pathname);
+            showToast('✅ Password aggiornata');
+            currentUser = data.user;
+            loginOverlay.style.display = 'none';
+            logoutBtn.style.display = 'inline-block';
+            updateSyncStatus('online', 'Connesso');
+            await loadFromCloud();
+        });
 
         init();
 
